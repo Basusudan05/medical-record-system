@@ -44,7 +44,7 @@ export function validateFileForOcr(fileBuffer, mimeType) {
  *
  * @returns {{ success: boolean, text?: string, error?: string, raw?: object }}
  */
-export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) {
+export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) { // engine 3 = handwriting
   if (!config.ocrSpaceApiKey) {
     return { success: false, error: 'OCR service is not configured. Contact the administrator.' };
   }

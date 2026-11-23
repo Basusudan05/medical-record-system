@@ -23,8 +23,8 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
   const [copied,    setCopied]    = useState(false);
   const [extractedAt, setExtractedAt] = useState(null);
 
-  // Prescriptions default to Engine 3 (handwriting); everything else Engine 2
-  const defaultEngine = documentType === 'prescription' ? 3 : 2;
+  // Always use Engine 3 (handwriting + printed text, best for medical documents)
+  const defaultEngine = 3;
 
   // On mount: if the record is already completed, load saved result
   const loadExisting = useCallback(async () => {
@@ -104,7 +104,6 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
             </>
           )}
           {(state === 'idle' || state === 'error') && (
-            <>
               <button
                 className="ocr-panel__btn ocr-panel__btn--primary"
                 onClick={() => handleExtract(defaultEngine)}
@@ -112,17 +111,7 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
                 <ScanText size={14} />
                 Extract text
               </button>
-              {documentType === 'prescription' && (
-                <button
-                  className="ocr-panel__btn ocr-panel__btn--ghost"
-                  onClick={() => handleExtract(2)}
-                  title="Use Engine 2 (printed text)"
-                >
-                  Engine 2
-                </button>
-              )}
-            </>
-          )}
+            )}
         </div>
       </div>
 
