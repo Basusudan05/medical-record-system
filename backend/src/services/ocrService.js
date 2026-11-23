@@ -1,10 +1,8 @@
-import FormData from 'form-data';
 import { config } from '../config/env.js';
 
 const OCR_API_URL = 'https://api.ocr.space/parse/image';
 
-// OCR.space free-tier limits
-const MAX_FILE_SIZE_BYTES = 1 * 1024 * 1024; // 1 MB
+const MAX_FILE_SIZE_BYTES = 1 * 1024 * 1024; // 1 MB — OCR.space free tier limit
 const SUPPORTED_TYPES = [
   'image/jpeg',
   'image/jpg',
@@ -32,14 +30,9 @@ export function validateFileForOcr(fileBuffer, mimeType) {
  * runOcr
  * Sends a file buffer to OCR.space and returns structured results.
  *
- * Uses globalThis.fetch (Node 18+ built-in) instead of node-fetch so that
- * the --use-system-ca flag applies and Avast's CA is trusted correctly.
- *
- * @param {object} options
- * @param {Buffer}  options.fileBuffer
- * @param {string}  options.mimeType
- * @param {string}  options.fileName
- * @param {number}  options.engine — 3 (handwriting, default) or 2 (printed)
+ * Uses Node's built-in FormData + Blob + globalThis.fetch (Node 18+).
+ * The backend is started with --use-system-ca so Windows trusted CAs
+ * (including Avast Web Shield's CA) are respected for all HTTPS calls.
  */
 export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) {
   if (!config.ocrSpaceApiKey) {
@@ -51,44 +44,39 @@ export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) {
     return { success: false, error: validationError };
   }
 
-  // Build multipart/form-data using the form-data package
+  // Use Node's native FormData and Blob — works correctly with globalThis.fetch
+  // Do NOT use the npm 'form-data' package here; it is incompatible with
+  // globalThis.fetch and causes HTTP 400 errors from OCR.space.
   const form = new FormData();
-  form.append('file', fileBuffer, {
-    filename:    fileName,
-    contentType: mimeType,
-  });
-  form.append('language',          'eng');
-  form.append('OCREngine',         String(engine));
-  form.append('isOverlayRequired', 'false');
-  form.append('detectOrientation', 'true');
-  form.append('scale',             'true');
-
-  // form-data headers include the correct multipart boundary
-  const formHeaders = form.getHeaders();
+  form.append('file',             new Blob([fileBuffer], { type: mimeType }), fileName);
+  form.append('language',         'eng');
+  form.append('OCREngine',        String(engine));
+  form.append('isOverlayRequired','false');
+  form.append('detectOrientation','true');
+  form.append('scale',            'true');
 
   try {
     const controller = new AbortController();
     const timeoutId  = setTimeout(() => controller.abort(), 30_000);
 
+    // Do NOT set Content-Type — globalThis.fetch sets the multipart boundary automatically
     const response = await globalThis.fetch(OCR_API_URL, {
       method:  'POST',
-      headers: {
-        apikey: config.ocrSpaceApiKey,
-        ...formHeaders,
-      },
-      body:   form,
-      signal: controller.signal,
+      headers: { apikey: config.ocrSpaceApiKey },
+      body:    form,
+      signal:  controller.signal,
     });
 
     clearTimeout(timeoutId);
 
     if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      console.error('[OCR] HTTP error:', response.status, errText.slice(0, 200));
       return { success: false, error: `OCR API returned HTTP ${response.status}.` };
     }
 
     const data = await response.json();
 
-    // OCR.space error codes
     if (data.OCRExitCode === 99) {
       return { success: false, error: 'OCR daily limit exceeded. Please try again tomorrow.' };
     }
@@ -122,6 +110,7 @@ export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) {
     if (e.name === 'AbortError') {
       return { success: false, error: 'OCR request timed out after 30 seconds. Please try again.' };
     }
+    console.error('[OCR] fetch error:', e.message);
     return { success: false, error: 'Could not reach the OCR service. Check your network connection.' };
   }
 }

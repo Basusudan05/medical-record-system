@@ -10,24 +10,21 @@ router.use(requireAuth);
 
 /**
  * POST /api/ocr/process/:recordId
- * Triggers OCR on an existing medical document.
- *
- * Body (optional):
- *   engine — 2 (printed) | 3 (handwriting, default)
  *
  * Flow:
- *   1. Verify the record belongs to req.user.id
- *   2. Check if OCR already ran (avoid duplicate requests)
+ *   1. Verify record exists and belongs to req.user.id
+ *   2. Skip if already completed (unless force=true)
  *   3. Set processing_status = 'processing'
- *   4. Download file from Supabase Storage via service-role key
+ *   4. Download file from Supabase Storage
  *   5. Send to OCR.space
- *   6. Save extracted_text to extracted_data table
+ *   6. Save extracted text to extracted_data table
  *   7. Update processing_status = 'completed' | 'failed'
  */
 router.post('/process/:recordId', async (req, res, next) => {
   const { recordId } = req.params;
-  const engine = Number(req.body?.engine) || 3;
-  const userId = req.user.id;
+  const engine     = Number(req.body?.engine) || 3;
+  const forceRetry = req.body?.force === true;
+  const userId     = req.user.id;
 
   try {
     // ── 1. Fetch record and verify ownership ───────────────────
@@ -38,7 +35,7 @@ router.post('/process/:recordId', async (req, res, next) => {
       .single();
 
     if (fetchError || !record) {
-      console.error('[OCR] medical_records fetch error:', fetchError?.message, '| recordId:', recordId, '| userId:', userId);
+      console.error('[OCR] record fetch error:', fetchError?.message, 'recordId:', recordId);
       return res.status(404).json({ success: false, error: 'Document not found.' });
     }
 
@@ -50,24 +47,25 @@ router.post('/process/:recordId', async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'Document has no associated file.' });
     }
 
-    // ── 2. Skip if already completed (unless forced retry) ─────
-    const forceRetry = req.body?.force === true;
+    // ── 2. Return cached result if already completed ───────────
     if (record.processing_status === 'completed' && !forceRetry) {
-      // Return existing OCR result
       const { data: existing } = await supabaseAdmin
         .from('extracted_data')
         .select('extracted_text, created_at')
         .eq('record_id', recordId)
         .order('created_at', { ascending: false })
         .limit(1)
-        .single();
+        .maybeSingle();
 
-      return res.json({
-        success:     true,
-        cached:      true,
-        recordId,
-        extractedText: existing?.extracted_text || '',
-      });
+      if (existing?.extracted_text) {
+        return res.json({
+          success:       true,
+          cached:        true,
+          recordId,
+          extractedText: existing.extracted_text,
+        });
+      }
+      // No cached text found even though status is completed — re-process
     }
 
     // ── 3. Mark as processing ──────────────────────────────────
@@ -82,18 +80,14 @@ router.post('/process/:recordId', async (req, res, next) => {
       .download(record.file_path);
 
     if (downloadError || !fileData) {
+      console.error('[OCR] storage download error:', downloadError?.message);
       await supabaseAdmin
         .from('medical_records')
         .update({ processing_status: 'failed', updated_at: new Date().toISOString() })
         .eq('id', recordId);
-
-      return res.status(502).json({
-        success: false,
-        error: 'Could not retrieve the document from storage.',
-      });
+      return res.status(502).json({ success: false, error: 'Could not retrieve the document from storage.' });
     }
 
-    // Convert Blob → Buffer
     const arrayBuffer = await fileData.arrayBuffer();
     const fileBuffer  = Buffer.from(arrayBuffer);
     const mimeType    = record.original_file_type || 'image/jpeg';
@@ -107,38 +101,65 @@ router.post('/process/:recordId', async (req, res, next) => {
         .from('medical_records')
         .update({ processing_status: 'failed', updated_at: new Date().toISOString() })
         .eq('id', recordId);
-
       return res.status(422).json({ success: false, error: ocrResult.error });
     }
 
-    // ── 6. Save OCR result to extracted_data ───────────────────
-    // Upsert: replace any previous extraction for this record
-    const { error: upsertError } = await supabaseAdmin
-      .from('extracted_data')
-      .upsert(
-        {
-          record_id:      recordId,
-          extracted_text: ocrResult.text,
-          structured_data: {
-            engine:   ocrResult.engine,
-            pages:    ocrResult.pages,
-            source:   'ocr.space',
-          },
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'record_id' }
-      );
+    // ── 6. Save extracted text ─────────────────────────────────
+    // Strategy: try UPDATE first (row may already exist), then INSERT if not.
+    // This avoids depending on a UNIQUE constraint for the upsert to work.
+    const now = new Date().toISOString();
 
-    if (upsertError) {
-      console.error('[OCR route] extracted_data upsert failed:', upsertError.message);
-      // OCR succeeded but save failed — still mark completed and return text
+    const { data: existingRow } = await supabaseAdmin
+      .from('extracted_data')
+      .select('id')
+      .eq('record_id', recordId)
+      .maybeSingle();
+
+    let saveError = null;
+
+    if (existingRow) {
+      // Row exists — update it
+      const { error } = await supabaseAdmin
+        .from('extracted_data')
+        .update({
+          extracted_text:  ocrResult.text,
+          structured_data: { engine: ocrResult.engine, pages: ocrResult.pages, source: 'ocr.space' },
+          updated_at:      now,
+        })
+        .eq('id', existingRow.id);
+      saveError = error;
+    } else {
+      // No row yet — insert
+      const { error } = await supabaseAdmin
+        .from('extracted_data')
+        .insert({
+          record_id:       recordId,
+          extracted_text:  ocrResult.text,
+          structured_data: { engine: ocrResult.engine, pages: ocrResult.pages, source: 'ocr.space' },
+          created_at:      now,
+          updated_at:      now,
+        });
+      saveError = error;
     }
 
-    // ── 7. Update processing status ────────────────────────────
+    if (saveError) {
+      // OCR succeeded but DB save failed — log the real error, mark failed,
+      // and tell the frontend so they know the text was NOT persisted
+      console.error('[OCR] extracted_data save error:', saveError.message, '| code:', saveError.code);
+      await supabaseAdmin
+        .from('medical_records')
+        .update({ processing_status: 'failed', updated_at: now })
+        .eq('id', recordId);
+      return res.status(500).json({
+        success: false,
+        error:   `OCR succeeded but could not save results: ${saveError.message}`,
+      });
+    }
+
+    // ── 7. Mark as completed ───────────────────────────────────
     await supabaseAdmin
       .from('medical_records')
-      .update({ processing_status: 'completed', updated_at: new Date().toISOString() })
+      .update({ processing_status: 'completed', updated_at: now })
       .eq('id', recordId);
 
     return res.json({
@@ -157,15 +178,13 @@ router.post('/process/:recordId', async (req, res, next) => {
 
 /**
  * GET /api/ocr/result/:recordId
- * Returns saved OCR result for a document.
- * Verifies ownership before returning.
+ * Returns saved OCR result. Verifies ownership.
  */
 router.get('/result/:recordId', async (req, res, next) => {
   const { recordId } = req.params;
   const userId = req.user.id;
 
   try {
-    // Verify ownership
     const { data: record, error: recErr } = await supabaseAdmin
       .from('medical_records')
       .select('id, patient_id, processing_status')
@@ -180,22 +199,21 @@ router.get('/result/:recordId', async (req, res, next) => {
       return res.status(403).json({ success: false, error: 'Access denied.' });
     }
 
-    // Fetch saved extraction
-    const { data: extraction, error: extErr } = await supabaseAdmin
+    const { data: extraction } = await supabaseAdmin
       .from('extracted_data')
       .select('extracted_text, structured_data, created_at')
       .eq('record_id', recordId)
       .order('created_at', { ascending: false })
       .limit(1)
-      .single();
+      .maybeSingle();
 
     return res.json({
-      success:         true,
+      success:          true,
       recordId,
       processingStatus: record.processing_status,
-      extractedText:   extraction?.extracted_text || null,
-      meta:            extraction?.structured_data || null,
-      extractedAt:     extraction?.created_at || null,
+      extractedText:    extraction?.extracted_text || null,
+      meta:             extraction?.structured_data || null,
+      extractedAt:      extraction?.created_at || null,
     });
 
   } catch (e) {

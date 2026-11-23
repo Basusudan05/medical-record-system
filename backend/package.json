@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node --use-system-ca src/server.js",
-    "dev": "nodemon --exec \"node --use-system-ca\" src/server.js"
+    "dev": "nodemon"
   },
   "keywords": [],
   "author": "",
