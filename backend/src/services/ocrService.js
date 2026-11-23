@@ -1,5 +1,4 @@
 import FormData from 'form-data';
-import fetch from 'node-fetch';
 import { config } from '../config/env.js';
 
 const OCR_API_URL = 'https://api.ocr.space/parse/image';
@@ -17,9 +16,6 @@ const SUPPORTED_TYPES = [
 /**
  * validateFileForOcr
  * Returns an error string if the file fails OCR.space constraints, otherwise null.
- *
- * @param {Buffer} fileBuffer
- * @param {string} mimeType
  */
 export function validateFileForOcr(fileBuffer, mimeType) {
   if (!SUPPORTED_TYPES.includes(mimeType)) {
@@ -36,49 +32,57 @@ export function validateFileForOcr(fileBuffer, mimeType) {
  * runOcr
  * Sends a file buffer to OCR.space and returns structured results.
  *
- * @param {object} options
- * @param {Buffer}  options.fileBuffer   — raw file bytes
- * @param {string}  options.mimeType     — MIME type e.g. 'image/jpeg'
- * @param {string}  options.fileName     — original file name (used by OCR.space)
- * @param {number}  options.engine       — 2 (printed) or 3 (handwriting). Default: 3
+ * Uses globalThis.fetch (Node 18+ built-in) instead of node-fetch so that
+ * the --use-system-ca flag applies and Avast's CA is trusted correctly.
  *
- * @returns {{ success: boolean, text?: string, error?: string, raw?: object }}
+ * @param {object} options
+ * @param {Buffer}  options.fileBuffer
+ * @param {string}  options.mimeType
+ * @param {string}  options.fileName
+ * @param {number}  options.engine — 3 (handwriting, default) or 2 (printed)
  */
-export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) { // engine 3 = handwriting
+export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) {
   if (!config.ocrSpaceApiKey) {
     return { success: false, error: 'OCR service is not configured. Contact the administrator.' };
   }
 
-  // Validate before sending
   const validationError = validateFileForOcr(fileBuffer, mimeType);
   if (validationError) {
     return { success: false, error: validationError };
   }
 
+  // Build multipart/form-data using the form-data package
   const form = new FormData();
   form.append('file', fileBuffer, {
     filename:    fileName,
     contentType: mimeType,
   });
-  form.append('language',         'eng');
-  form.append('OCREngine',        String(engine));
-  form.append('isOverlayRequired','false');
-  form.append('detectOrientation','true');
-  form.append('scale',            'true');
+  form.append('language',          'eng');
+  form.append('OCREngine',         String(engine));
+  form.append('isOverlayRequired', 'false');
+  form.append('detectOrientation', 'true');
+  form.append('scale',             'true');
+
+  // form-data headers include the correct multipart boundary
+  const formHeaders = form.getHeaders();
 
   try {
-    const response = await fetch(OCR_API_URL, {
+    const controller = new AbortController();
+    const timeoutId  = setTimeout(() => controller.abort(), 30_000);
+
+    const response = await globalThis.fetch(OCR_API_URL, {
       method:  'POST',
       headers: {
         apikey: config.ocrSpaceApiKey,
-        ...form.getHeaders(),
+        ...formHeaders,
       },
-      body:    form,
-      signal:  AbortSignal.timeout(30_000), // 30 second timeout
+      body:   form,
+      signal: controller.signal,
     });
 
+    clearTimeout(timeoutId);
+
     if (!response.ok) {
-      const body = await response.text();
       return { success: false, error: `OCR API returned HTTP ${response.status}.` };
     }
 
@@ -93,7 +97,6 @@ export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) { /
       return { success: false, error: msg };
     }
 
-    // Extract text from all parsed pages
     const pages = data.ParsedResults || [];
     if (pages.length === 0) {
       return { success: false, error: 'No text could be extracted from this document.' };
@@ -113,12 +116,11 @@ export async function runOcr({ fileBuffer, mimeType, fileName, engine = 3 }) { /
       text:    extractedText,
       engine,
       pages:   pages.length,
-      raw:     data, // kept for debugging, never logged to production
     };
 
   } catch (e) {
-    if (e.name === 'TimeoutError' || e.name === 'AbortError') {
-      return { success: false, error: 'OCR request timed out. Please try again.' };
+    if (e.name === 'AbortError') {
+      return { success: false, error: 'OCR request timed out after 30 seconds. Please try again.' };
     }
     return { success: false, error: 'Could not reach the OCR service. Check your network connection.' };
   }

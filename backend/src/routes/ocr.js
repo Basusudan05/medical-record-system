@@ -38,6 +38,7 @@ router.post('/process/:recordId', async (req, res, next) => {
       .single();
 
     if (fetchError || !record) {
+      console.error('[OCR] medical_records fetch error:', fetchError?.message, '| recordId:', recordId, '| userId:', userId);
       return res.status(404).json({ success: false, error: 'Document not found.' });
     }
 
