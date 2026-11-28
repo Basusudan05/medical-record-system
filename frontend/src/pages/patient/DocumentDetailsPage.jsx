@@ -10,6 +10,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import OcrPanel from '../../components/common/OcrPanel';
+import AiReportPanel from '../../components/common/AiReportPanel';
 import DocumentPreviewModal from '../../components/common/DocumentPreviewModal';
 import Toast from '../../components/common/Toast';
 import { useAuth } from '../../context/AuthContext';
@@ -219,7 +220,7 @@ export default function DocumentDetailsPage() {
             </section>
           </div>
 
-          {/* Right column — OCR */}
+          {/* Right column — OCR + AI */}
           <div className="dd__col-right">
             <OcrPanel
               recordId={record.id}
@@ -228,12 +229,18 @@ export default function DocumentDetailsPage() {
               onStatusChange={handleStatusChange}
             />
 
+            <AiReportPanel
+              recordId={record.id}
+              processingStatus={record.processing_status}
+              documentType={record.document_type}
+            />
+
             {/* Notice */}
-            <div className="dd__ai-notice" style={{ marginTop: 'var(--space-4)' }}>
+            <div className="dd__ai-notice">
               <AlertCircle size={14} />
               <span>
-                Extracted text is provided for reference only. Never use OCR output as a substitute
-                for the original document or professional medical advice.
+                Extracted text and AI analysis are for reference only. Always verify against
+                the original document. Never use as a substitute for professional medical advice.
               </span>
             </div>
           </div>

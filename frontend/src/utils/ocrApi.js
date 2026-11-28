@@ -17,8 +17,9 @@ async function getAuthToken() {
 
 /**
  * startOcr — POST /api/ocr/process/:recordId
+ * Returns both extractedText (raw) and processedText (cleaned) on success.
  */
-export async function startOcr(recordId, { engine = 3, force = false } = {}) {
+export async function startOcr(recordId, { engine = 1, force = false } = {}) {
   const token = await getAuthToken();
   if (!token) return { success: false, error: 'Not authenticated.' };
 

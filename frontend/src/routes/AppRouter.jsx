@@ -8,6 +8,7 @@ import PublicOnlyRoute from './PublicOnlyRoute';
 import LandingPage   from '../pages/public/LandingPage';
 import LoginPage     from '../pages/public/LoginPage';
 import RegisterPage  from '../pages/public/RegisterPage';
+import QrScanLanding from '../pages/public/QrScanLanding';
 
 // Patient pages
 import PatientDashboard    from '../pages/patient/PatientDashboard';
@@ -29,6 +30,7 @@ export default function AppRouter() {
     <Routes>
       {/* ── Public (always accessible) ── */}
       <Route path="/" element={<LandingPage />} />
+      <Route path="/scan/:token" element={<QrScanLanding />} />
 
       {/* ── Auth pages (redirect to dashboard if already logged in) ── */}
       <Route path="/login"    element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} />

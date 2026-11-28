@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { supabaseAdmin } from '../config/supabaseAdmin.js';
 import { runOcr } from '../services/ocrService.js';
+import { processOcrText, selectOcrEngine } from '../services/ocrTextProcessor.js';
 
 const router = Router();
 
@@ -22,7 +23,6 @@ router.use(requireAuth);
  */
 router.post('/process/:recordId', async (req, res, next) => {
   const { recordId } = req.params;
-  const engine     = Number(req.body?.engine) || 3;
   const forceRetry = req.body?.force === true;
   const userId     = req.user.id;
 
@@ -30,7 +30,7 @@ router.post('/process/:recordId', async (req, res, next) => {
     // ── 1. Fetch record and verify ownership ───────────────────
     const { data: record, error: fetchError } = await supabaseAdmin
       .from('medical_records')
-      .select('id, patient_id, file_path, original_file_type, document_name, processing_status')
+      .select('id, patient_id, file_path, original_file_type, document_name, processing_status, document_type')
       .eq('id', recordId)
       .single();
 
@@ -51,7 +51,7 @@ router.post('/process/:recordId', async (req, res, next) => {
     if (record.processing_status === 'completed' && !forceRetry) {
       const { data: existing } = await supabaseAdmin
         .from('extracted_data')
-        .select('extracted_text, created_at')
+        .select('extracted_text, processed_text, created_at')
         .eq('record_id', recordId)
         .order('created_at', { ascending: false })
         .limit(1)
@@ -59,10 +59,11 @@ router.post('/process/:recordId', async (req, res, next) => {
 
       if (existing?.extracted_text) {
         return res.json({
-          success:       true,
-          cached:        true,
+          success:        true,
+          cached:         true,
           recordId,
-          extractedText: existing.extracted_text,
+          extractedText:  existing.extracted_text,
+          processedText:  existing.processed_text || null,
         });
       }
       // No cached text found even though status is completed — re-process
@@ -94,6 +95,10 @@ router.post('/process/:recordId', async (req, res, next) => {
     const fileName    = record.file_path.split('/').pop() || 'document';
 
     // ── 5. Run OCR ─────────────────────────────────────────────
+    // Select engine based on document type:
+    //   Engine 1 — high-accuracy printed text (lab reports, x-rays, etc.)
+    //   Engine 3 — handwriting + printed hybrid (prescriptions)
+    const engine = selectOcrEngine(record.document_type);
     const ocrResult = await runOcr({ fileBuffer, mimeType, fileName, engine });
 
     if (!ocrResult.success) {
@@ -104,7 +109,10 @@ router.post('/process/:recordId', async (req, res, next) => {
       return res.status(422).json({ success: false, error: ocrResult.error });
     }
 
-    // ── 6. Save extracted text ─────────────────────────────────
+    // ── 6. Postprocess extracted text ─────────────────────────
+    const { processedText } = processOcrText(ocrResult.text, record.document_type);
+
+    // ── 7. Save extracted text ─────────────────────────────────
     // Strategy: try UPDATE first (row may already exist), then INSERT if not.
     // This avoids depending on a UNIQUE constraint for the upsert to work.
     const now = new Date().toISOString();
@@ -123,7 +131,10 @@ router.post('/process/:recordId', async (req, res, next) => {
         .from('extracted_data')
         .update({
           extracted_text:  ocrResult.text,
-          structured_data: { engine: ocrResult.engine, pages: ocrResult.pages, source: 'ocr.space' },
+          processed_text:  processedText,
+          structured_data: { source: 'ocr.space' },
+          ocr_engine:      engine,
+          ocr_pages:       ocrResult.pages,
           updated_at:      now,
         })
         .eq('id', existingRow.id);
@@ -135,7 +146,10 @@ router.post('/process/:recordId', async (req, res, next) => {
         .insert({
           record_id:       recordId,
           extracted_text:  ocrResult.text,
-          structured_data: { engine: ocrResult.engine, pages: ocrResult.pages, source: 'ocr.space' },
+          processed_text:  processedText,
+          structured_data: { source: 'ocr.space' },
+          ocr_engine:      engine,
+          ocr_pages:       ocrResult.pages,
           created_at:      now,
           updated_at:      now,
         });
@@ -156,19 +170,20 @@ router.post('/process/:recordId', async (req, res, next) => {
       });
     }
 
-    // ── 7. Mark as completed ───────────────────────────────────
+    // ── 8. Mark as completed ───────────────────────────────────
     await supabaseAdmin
       .from('medical_records')
       .update({ processing_status: 'completed', updated_at: now })
       .eq('id', recordId);
 
     return res.json({
-      success:       true,
-      cached:        false,
+      success:        true,
+      cached:         false,
       recordId,
-      extractedText: ocrResult.text,
-      engine:        ocrResult.engine,
-      pages:         ocrResult.pages,
+      extractedText:  ocrResult.text,
+      processedText,
+      engine,
+      pages:          ocrResult.pages,
     });
 
   } catch (e) {
@@ -201,7 +216,7 @@ router.get('/result/:recordId', async (req, res, next) => {
 
     const { data: extraction } = await supabaseAdmin
       .from('extracted_data')
-      .select('extracted_text, structured_data, created_at')
+      .select('extracted_text, processed_text, structured_data, ocr_engine, ocr_pages, created_at')
       .eq('record_id', recordId)
       .order('created_at', { ascending: false })
       .limit(1)
@@ -212,7 +227,10 @@ router.get('/result/:recordId', async (req, res, next) => {
       recordId,
       processingStatus: record.processing_status,
       extractedText:    extraction?.extracted_text || null,
+      processedText:    extraction?.processed_text || null,
       meta:             extraction?.structured_data || null,
+      ocrEngine:        extraction?.ocr_engine || null,
+      ocrPages:         extraction?.ocr_pages || null,
       extractedAt:      extraction?.created_at || null,
     });
 

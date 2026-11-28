@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   ScanText, RefreshCw, Copy, CheckCheck,
-  AlertCircle, Clock, Loader,
+  AlertCircle, Clock, Loader, Eye, EyeOff,
 } from 'lucide-react';
 import { startOcr, getOcrResult } from '../../utils/ocrApi';
 import './OcrPanel.css';
@@ -11,27 +11,32 @@ import './OcrPanel.css';
  * Reusable component that handles the full OCR lifecycle for one document.
  *
  * Props:
- *   recordId        — medical_records.id
+ *   recordId         — medical_records.id
  *   processingStatus — current status from medical_records row
- *   documentType    — 'prescription' | 'blood_report' | etc (selects default engine)
- *   onStatusChange  — callback(newStatus) so parent can refresh its state
+ *   documentType     — 'prescription' | 'blood_report' | etc.
+ *                      (used by backend to select OCR engine)
+ *   onStatusChange   — callback(newStatus) so parent can refresh its state
  */
 export default function OcrPanel({ recordId, processingStatus, documentType, onStatusChange }) {
-  const [state,     setState]     = useState('idle'); // idle | loading | done | error
-  const [text,      setText]      = useState('');
-  const [error,     setError]     = useState('');
-  const [copied,    setCopied]    = useState(false);
-  const [extractedAt, setExtractedAt] = useState(null);
+  const [state,          setState]          = useState('idle'); // idle | loading | done | error
+  const [rawText,        setRawText]        = useState('');
+  const [processedText,  setProcessedText]  = useState('');
+  const [showRaw,        setShowRaw]        = useState(false); // toggle raw vs processed
+  const [error,          setError]          = useState('');
+  const [copied,         setCopied]         = useState(false);
+  const [extractedAt,    setExtractedAt]    = useState(null);
 
-  // Always use Engine 3 (handwriting + printed text, best for medical documents)
-  const defaultEngine = 3;
+  // The active text to display / copy
+  const displayText = showRaw ? rawText : (processedText || rawText);
+  const hasProcessed = Boolean(processedText && processedText !== rawText);
 
   // On mount: if the record is already completed, load saved result
   const loadExisting = useCallback(async () => {
     if (!recordId) return;
     const result = await getOcrResult(recordId);
     if (result.success && result.extractedText) {
-      setText(result.extractedText);
+      setRawText(result.extractedText);
+      setProcessedText(result.processedText || '');
       setExtractedAt(result.extractedAt);
       setState('done');
     } else if (result.processingStatus === 'processing') {
@@ -44,12 +49,13 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
     if (processingStatus === 'processing') setState('loading');
   }, [processingStatus, loadExisting]);
 
-  async function handleExtract(engine = defaultEngine, force = false) {
+  async function handleExtract(force = false) {
     setState('loading');
     setError('');
-    setText('');
+    setRawText('');
+    setProcessedText('');
 
-    const result = await startOcr(recordId, { engine, force });
+    const result = await startOcr(recordId, { force });
 
     if (!result.success) {
       setState('error');
@@ -58,14 +64,15 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
       return;
     }
 
-    setText(result.extractedText);
+    setRawText(result.extractedText || '');
+    setProcessedText(result.processedText || '');
     setState('done');
     onStatusChange?.('completed');
   }
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(displayText);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -85,6 +92,17 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
         <div className="ocr-panel__actions">
           {state === 'done' && (
             <>
+              {/* Raw / processed toggle — only shown when processed text exists */}
+              {hasProcessed && (
+                <button
+                  className="ocr-panel__btn ocr-panel__btn--ghost"
+                  onClick={() => setShowRaw(prev => !prev)}
+                  title={showRaw ? 'Show formatted text' : 'Show raw OCR text'}
+                >
+                  {showRaw ? <Eye size={14} /> : <EyeOff size={14} />}
+                  {showRaw ? 'Formatted' : 'Raw'}
+                </button>
+              )}
               <button
                 className="ocr-panel__btn ocr-panel__btn--ghost"
                 onClick={handleCopy}
@@ -95,7 +113,7 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
               </button>
               <button
                 className="ocr-panel__btn ocr-panel__btn--ghost"
-                onClick={() => handleExtract(defaultEngine, true)}
+                onClick={() => handleExtract(true)}
                 title="Re-run OCR"
               >
                 <RefreshCw size={14} />
@@ -104,14 +122,14 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
             </>
           )}
           {(state === 'idle' || state === 'error') && (
-              <button
-                className="ocr-panel__btn ocr-panel__btn--primary"
-                onClick={() => handleExtract(defaultEngine)}
-              >
-                <ScanText size={14} />
-                Extract text
-              </button>
-            )}
+            <button
+              className="ocr-panel__btn ocr-panel__btn--primary"
+              onClick={() => handleExtract(false)}
+            >
+              <ScanText size={14} />
+              Extract text
+            </button>
+          )}
         </div>
       </div>
 
@@ -131,7 +149,7 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
             <ScanText size={28} />
             <p>Click <strong>Extract text</strong> to run OCR on this document.</p>
             <p className="ocr-panel__hint">
-              Uses OCR.space API · Max 1 MB · Prescriptions use Engine 3 (handwriting)
+              Uses OCR.space API · Max 1 MB · Printed reports use Engine 1 · Prescriptions use Engine 3
             </p>
           </div>
         )}
@@ -156,17 +174,24 @@ export default function OcrPanel({ recordId, processingStatus, documentType, onS
 
         {state === 'done' && (
           <>
-            {extractedAt && (
-              <div className="ocr-panel__meta">
-                <Clock size={12} />
-                Extracted on{' '}
-                {new Date(extractedAt).toLocaleString('en-IN', {
-                  day: '2-digit', month: 'short', year: 'numeric',
-                  hour: '2-digit', minute: '2-digit',
-                })}
-              </div>
-            )}
-            <pre className="ocr-panel__text">{text}</pre>
+            <div className="ocr-panel__meta-row">
+              {extractedAt && (
+                <div className="ocr-panel__meta">
+                  <Clock size={12} />
+                  Extracted on{' '}
+                  {new Date(extractedAt).toLocaleString('en-IN', {
+                    day: '2-digit', month: 'short', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit',
+                  })}
+                </div>
+              )}
+              {hasProcessed && (
+                <span className={`ocr-panel__view-label${showRaw ? ' ocr-panel__view-label--raw' : ''}`}>
+                  {showRaw ? 'Raw OCR output' : 'Formatted text'}
+                </span>
+              )}
+            </div>
+            <pre className="ocr-panel__text">{displayText}</pre>
           </>
         )}
       </div>

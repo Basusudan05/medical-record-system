@@ -297,3 +297,221 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── New additions for Task 8 ── */
+
+.share__card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+
+.share__card-head .share__card-title {
+  margin-bottom: 0;
+}
+
+.share__select-all {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-teal);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: var(--font-family);
+}
+
+.share__record-item--selected {
+  background: var(--color-brand-bg);
+}
+
+.share__selected-count {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  margin: 0 0 var(--space-4);
+}
+
+.share__generate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--color-teal);
+  color: #fff;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  padding: 9px 16px;
+  border-radius: var(--radius-sm);
+  border: none;
+  cursor: pointer;
+  font-family: var(--font-family);
+  transition: background var(--transition-fast);
+}
+
+.share__generate-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.share__generate-btn:not(:disabled):hover {
+  background: var(--color-brand-dark);
+}
+
+@keyframes share-spin {
+  to { transform: rotate(360deg); }
+}
+
+.share__btn-spinner {
+  animation: share-spin 0.8s linear infinite;
+}
+
+/* QR result */
+.share__qr-result {
+  display: flex;
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.share__qr-image-wrap {
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.share__qr-image {
+  width: 180px;
+  height: 180px;
+  display: block;
+}
+
+.share__qr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: 1;
+  min-width: 160px;
+}
+
+.share__qr-expires {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.share__qr-hint {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+  margin: 0;
+}
+
+.share__qr-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.share__qr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
+  font-family: var(--font-family);
+  transition: background var(--transition-fast);
+}
+
+.share__qr-btn--primary {
+  background: var(--color-teal);
+  color: #fff;
+  border: none;
+}
+
+.share__qr-btn--primary:hover { background: var(--color-brand-dark); }
+
+.share__qr-btn--ghost {
+  background: #fff;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.share__qr-btn--ghost:hover {
+  border-color: var(--color-teal);
+  color: var(--color-teal);
+}
+
+/* Token list extras */
+.share__refresh-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  transition: color var(--transition-fast);
+  font-family: var(--font-family);
+}
+.share__refresh-btn:hover { color: var(--color-teal); }
+
+.share__loading {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-6);
+}
+
+.share__empty-tokens {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  text-align: center;
+  padding: var(--space-6) 0;
+  margin: 0;
+}
+
+.share__active-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  margin-top: 3px;
+}
+
+.share__active-status--active { color: #15803d; }
+
+.share__active-item--expired {
+  opacity: 0.55;
+}
+
+.share__active-icon--dim {
+  opacity: 0.45;
+}
+
+.share__expired-heading {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+.share__generate-area {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}

@@ -1,0 +1,397 @@
+.scan {
+  max-width: 700px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.scan__title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  letter-spacing: -0.2px;
+  margin-bottom: var(--space-2);
+}
+
+.scan__subtitle {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.scan__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* ── Mode selection ── */
+.scan__modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-4);
+}
+
+.scan__mode-card {
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  font-family: var(--font-family);
+}
+
+.scan__mode-card:hover {
+  border-color: var(--color-teal);
+  box-shadow: 0 0 0 3px var(--color-brand-bg);
+}
+
+.scan__mode-icon {
+  color: var(--color-teal);
+  margin-bottom: var(--space-1);
+}
+
+.scan__mode-label {
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.scan__mode-desc {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+
+/* ── Camera ── */
+.scan__camera-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+}
+
+.scan__camera-frame {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #111;
+}
+
+.scan__video {
+  width: 100%;
+  display: block;
+  min-height: 300px;
+  object-fit: cover;
+}
+
+/* Corner decorations */
+.scan__camera-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.scan__camera-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: var(--color-teal);
+  border-style: solid;
+  opacity: 0.9;
+}
+.scan__camera-corner--tl { top: 12px; left: 12px; border-width: 3px 0 0 3px; }
+.scan__camera-corner--tr { top: 12px; right: 12px; border-width: 3px 3px 0 0; }
+.scan__camera-corner--bl { bottom: 12px; left: 12px; border-width: 0 0 3px 3px; }
+.scan__camera-corner--br { bottom: 12px; right: 12px; border-width: 0 3px 3px 0; }
+
+.scan__camera-hint {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  margin: 0;
+}
+
+/* ── Manual entry ── */
+.scan__manual {
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+}
+
+.scan__manual-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 480px;
+}
+
+.scan__manual-label {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.scan__manual-input {
+  height: 42px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  font-family: var(--font-family);
+  color: var(--color-text-primary);
+  outline: none;
+  transition: border-color var(--transition-fast);
+}
+
+.scan__manual-input:focus {
+  border-color: var(--color-teal);
+}
+
+.scan__manual-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* ── Status / loading ── */
+.scan__status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-12) 0;
+}
+
+@keyframes scan-spin {
+  to { transform: rotate(360deg); }
+}
+
+.scan__spinner {
+  animation: scan-spin 0.9s linear infinite;
+  color: var(--color-teal);
+}
+
+.scan__status-text {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  margin: 0;
+}
+
+/* ── Error ── */
+.scan__error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-10) var(--space-4);
+  text-align: center;
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.scan__error svg {
+  color: var(--color-error);
+}
+
+.scan__error-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.scan__error-desc {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  margin: 0;
+  max-width: 380px;
+  line-height: 1.6;
+}
+
+/* ── Buttons ── */
+.scan__submit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--color-teal);
+  color: #fff;
+  padding: 9px 18px;
+  border-radius: var(--radius-sm);
+  border: none;
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  font-family: var(--font-family);
+  transition: background var(--transition-fast);
+}
+
+.scan__submit-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.scan__submit-btn:not(:disabled):hover {
+  background: var(--color-brand-dark);
+}
+
+.scan__cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 9px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: #fff;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  font-family: var(--font-family);
+  cursor: pointer;
+  transition: border-color var(--transition-fast);
+}
+
+.scan__cancel-btn:hover { border-color: var(--color-teal); color: var(--color-teal); }
+.scan__cancel-btn--wide { align-self: flex-start; }
+
+/* ── Result ── */
+.scan__result {
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.scan__result-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.scan__result-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--color-brand-bg);
+  color: var(--color-teal);
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.scan__result-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.scan__result-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #15803d;
+  margin: 3px 0 0;
+}
+
+.scan__records-heading {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  margin: 0;
+}
+
+.scan__records-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scan__record-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+}
+
+.scan__record-icon {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.scan__record-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.scan__record-name {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scan__record-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.scan__record-date {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.scan__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: #fffbeb;
+  border: 1px solid #fef3c7;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  color: #92400e;
+  line-height: 1.5;
+}
+
+.scan__notice svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #d97706;
+}
+
+@media (max-width: 600px) {
+  .scan__modes {
+    grid-template-columns: 1fr;
+  }
+}
