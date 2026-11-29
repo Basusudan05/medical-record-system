@@ -66,6 +66,8 @@ app.listen(config.port, () => {
   console.log(`   Environment  : ${config.nodeEnv}`);
   console.log(`   Port         : ${config.port}`);
   console.log(`   OCR service  : ${config.ocrSpaceApiKey ? '✓ configured' : '✗ missing OCR_SPACE_API_KEY'}`);
+  console.log(`   Groq service : ${config.groqApiKey ? '✓ configured' : '✗ missing GROQ_API_KEY'}`);
+  console.log(`   QR routes    : /generate /list /scan/:t /file/:t/:r /:t/revoke`);
   console.log(`   Health check : http://localhost:${config.port}/api/health\n`);
 });
 
