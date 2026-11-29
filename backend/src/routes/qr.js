@@ -34,8 +34,18 @@ function expiryFromDuration(duration) {
 
 /** Build the URL the QR code encodes — the scan page on the frontend */
 function buildQrUrl(token) {
-  const base = config.frontendUrl || 'http://localhost:5173';
-  return `${base}/scan/${token}`;
+  const base = config.frontendUrl;
+  if (!base || base.includes('localhost')) {
+    // Safety guard: never encode a localhost URL into a QR code that will
+    // be scanned from a phone or another device. If FRONTEND_URL is not
+    // set to a real domain on Render, fail loudly so the problem is obvious.
+    throw new Error(
+      'FRONTEND_URL is not configured for production. ' +
+      'Set FRONTEND_URL to your deployed Vercel domain on Render.'
+    );
+  }
+  // Strip trailing slash then append the scan path
+  return `${base.replace(/\/+$/, '')}/scan/${token}`;
 }
 
 // ── POST /api/qr/generate ─────────────────────────────────────────────────
@@ -111,7 +121,14 @@ router.post('/generate', requireAuth, async (req, res, next) => {
     }
 
     // ── Generate QR image ──────────────────────────────────────
-    const qrUrl     = buildQrUrl(rawToken);
+    let qrUrl;
+    try {
+      qrUrl = buildQrUrl(rawToken);
+    } catch (urlErr) {
+      console.error('[QR] buildQrUrl failed:', urlErr.message);
+      return res.status(500).json({ success: false, error: urlErr.message });
+    }
+
     const qrDataUri = await QRCode.toDataURL(qrUrl, {
       width:         300,
       margin:        2,
