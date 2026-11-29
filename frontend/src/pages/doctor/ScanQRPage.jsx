@@ -54,9 +54,13 @@ export default function ScanQRPage() {
       }
       setResult(data);
       setMode('result');
-    } catch {
+    } catch (err) {
       setScanning(false);
-      setErrorMsg('Could not reach the server. Check your connection.');
+      setErrorMsg(
+        err?.message?.toLowerCase().includes('failed to fetch')
+          ? 'Could not reach the server. Check your connection.'
+          : `Error: ${err?.message || 'Unknown error'}`
+      );
       setMode('error');
     }
   }

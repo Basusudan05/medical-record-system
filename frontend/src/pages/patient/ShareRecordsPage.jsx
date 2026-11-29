@@ -131,8 +131,14 @@ export default function ShareRecordsPage() {
       setGeneratedQr({ qrDataUri: data.qrDataUri, expiresAt: data.expiresAt, tokenId: data.tokenId });
       setToast({ message: 'QR code generated successfully!', type: 'success' });
       fetchTokens(); // refresh list
-    } catch {
-      setToast({ message: 'Network error. Please try again.', type: 'error' });
+    } catch (err) {
+      const msg = err?.message || String(err);
+      setToast({
+        message: msg.toLowerCase().includes('failed to fetch')
+          ? 'Could not reach the server. Check your connection or try again shortly.'
+          : `Network error: ${msg}`,
+        type: 'error',
+      });
     } finally {
       setGenerating(false);
     }
@@ -169,8 +175,8 @@ export default function ShareRecordsPage() {
       // If the displayed QR was just revoked, clear it
       if (generatedQr?.tokenId === tokenId) setGeneratedQr(null);
       fetchTokens();
-    } catch {
-      setToast({ message: 'Network error.', type: 'error' });
+    } catch (err) {
+      setToast({ message: err?.message || 'Network error.', type: 'error' });
     } finally {
       setRevoking(null);
     }

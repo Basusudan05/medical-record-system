@@ -15,21 +15,24 @@ import ocrRouter     from './routes/ocr.js';
 const app = express();
 
 // ── CORS ──────────────────────────────────────────────────────────────
-// Allow Vite dev server on 5173 OR 5174 (Vite auto-increments if port is busy).
-// In production, set FRONTEND_URL to your actual deployed domain.
+// Allow Vite dev server on 5173/5174/5175 and the configured FRONTEND_URL.
+// Normalise origins by stripping trailing slashes so they always match.
+const normalise = (url) => (url || '').replace(/\/+$/, '');
+
 const allowedOrigins = [
-  config.frontendUrl,
+  normalise(config.frontendUrl),
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:5175',
-];
+].filter(Boolean);
 
 app.use(
   cors({
     origin: (origin, callback) => {
       // Allow requests with no origin (Postman, curl, server-to-server)
       if (!origin) return callback(null, true);
-      if (allowedOrigins.includes(origin)) return callback(null, true);
+      if (allowedOrigins.includes(normalise(origin))) return callback(null, true);
+      console.warn(`[CORS] blocked origin: ${origin}`);
       callback(new Error(`CORS: origin ${origin} not allowed`));
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

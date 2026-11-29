@@ -37,9 +37,13 @@ export default function QrScanLanding() {
 
         setResult(data);
         setState('success');
-      } catch {
+      } catch (err) {
         setState('error');
-        setErrorMsg('Could not reach the server. Please check your connection.');
+        setErrorMsg(
+          err?.message?.toLowerCase().includes('failed to fetch')
+            ? 'Could not reach the server. Please check your connection.'
+            : `Error: ${err?.message || 'Unknown error'}`
+        );
       }
     }
 

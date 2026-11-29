@@ -42,7 +42,7 @@ export async function startOcr(recordId, { engine = 1, force = false } = {}) {
   } catch (e) {
     return {
       success: false,
-      error: 'Cannot reach the backend server. Make sure it is running (cd backend && npm run dev).',
+      error: 'Cannot reach the backend server. Please try again.',
     };
   }
 }

@@ -36,7 +36,7 @@ export async function analyzeRecord(recordId, { force = false } = {}) {
   } catch {
     return {
       success: false,
-      error:   'Cannot reach the backend server. Make sure it is running.',
+      error:   'Cannot reach the backend server. Please try again.',
     };
   }
 }
