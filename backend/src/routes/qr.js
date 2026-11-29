@@ -48,6 +48,14 @@ function buildQrUrl(token) {
   return `${base.replace(/\/+$/, '')}/scan/${token}`;
 }
 
+router.get('/', (req, res) => {
+  res.json({
+    success: true,
+    version: 'v3-with-file-route',
+    routes:  ['POST /generate','GET /list','GET /scan/:token','GET /file/:token/:recordId','POST /:tokenId/revoke'],
+  });
+});
+
 // ── POST /api/qr/generate ─────────────────────────────────────────────────
 /**
  * Generate a new QR token for the authenticated patient.
