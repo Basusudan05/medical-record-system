@@ -270,6 +270,7 @@ router.get('/scan/:token', async (req, res, next) => {
 });
 
 // ── GET /api/qr/file/:token/:recordId ─────────────────────────────────────
+// v2 — deployed with commit a48878c, force-redeployed for Render cache bust
 /**
  * Public endpoint — no auth required.
  * Validates the sharing token, then generates a short-lived signed URL
