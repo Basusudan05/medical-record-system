@@ -194,10 +194,9 @@ router.get('/list', requireAuth, async (req, res, next) => {
 
 // ── GET /api/qr/scan/:token ───────────────────────────────────────────────
 /**
- * Validates a scanned QR token and returns the shared records.
- * Public endpoint — no auth required (the doctor hasn't logged in as the patient).
- * Returns record metadata only — NOT file download URLs.
- * Actual file access requires the doctor to be authenticated (Task 9).
+ * Public endpoint — no auth required.
+ * Validates the token, returns record metadata for all shared records.
+ * Does NOT return file paths or signed URLs — use /api/qr/file/:token/:recordId for that.
  */
 router.get('/scan/:token', async (req, res, next) => {
   const { token } = req.params;
@@ -209,7 +208,6 @@ router.get('/scan/:token', async (req, res, next) => {
 
     const tokenHash = hashToken(token);
 
-    // Look up by hash
     const { data: qrToken, error: lookupErr } = await supabaseAdmin
       .from('qr_tokens')
       .select('id, patient_id, record_ids, expires_at, revoked_at')
@@ -233,17 +231,17 @@ router.get('/scan/:token', async (req, res, next) => {
       return res.status(410).json({ success: false, error: 'This QR code has expired.' });
     }
 
-    // Fetch basic record metadata (no file paths, no OCR text)
+    // Fetch record metadata only — no file_path exposed
     const { data: records, error: recErr } = await supabaseAdmin
       .from('medical_records')
-      .select('id, document_name, document_type, upload_date, processing_status, created_at')
+      .select('id, document_name, document_type, original_file_type, file_size_bytes, file_size_kb, upload_date, created_at')
       .in('id', qrToken.record_ids);
 
     if (recErr) {
       return res.status(500).json({ success: false, error: 'Could not load records.' });
     }
 
-    // Fetch patient name from profiles
+    // Fetch patient name
     const { data: patient } = await supabaseAdmin
       .from('profiles')
       .select('full_name')
@@ -252,18 +250,109 @@ router.get('/scan/:token', async (req, res, next) => {
 
     // Log the scan
     await supabaseAdmin.from('access_logs').insert({
-      patient_id:   qrToken.patient_id,
-      qr_token_id:  qrToken.id,
-      action:       'qr_scan',
-      ip_address:   req.ip || null,
+      patient_id:  qrToken.patient_id,
+      qr_token_id: qrToken.id,
+      action:      'qr_scan',
+      ip_address:  req.ip || null,
     });
 
     return res.json({
-      success:      true,
-      patientName:  patient?.full_name || 'Patient',
-      expiresAt:    qrToken.expires_at,
-      tokenId:      qrToken.id,
-      records:      records || [],
+      success:     true,
+      patientName: patient?.full_name || 'Patient',
+      expiresAt:   qrToken.expires_at,
+      tokenId:     qrToken.id,
+      records:     records || [],
+    });
+
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ── GET /api/qr/file/:token/:recordId ─────────────────────────────────────
+/**
+ * Public endpoint — no auth required.
+ * Validates the sharing token, then generates a short-lived signed URL
+ * for one specific record. The file stays in private storage; only
+ * this temporary URL is returned to the caller.
+ *
+ * Query param: ?download=true  → sets Content-Disposition: attachment
+ */
+router.get('/file/:token/:recordId', async (req, res, next) => {
+  const { token, recordId } = req.params;
+  const isDownload = req.query.download === 'true';
+
+  try {
+    if (!token || token.length < 10) {
+      return res.status(400).json({ success: false, error: 'Invalid token.' });
+    }
+
+    const tokenHash = hashToken(token);
+
+    // Validate the sharing token
+    const { data: qrToken, error: lookupErr } = await supabaseAdmin
+      .from('qr_tokens')
+      .select('id, patient_id, record_ids, expires_at, revoked_at')
+      .eq('token_hash', tokenHash)
+      .maybeSingle();
+
+    if (lookupErr || !qrToken) {
+      return res.status(404).json({ success: false, error: 'QR code not recognised.' });
+    }
+    if (qrToken.revoked_at) {
+      return res.status(410).json({ success: false, error: 'This QR code has been revoked.' });
+    }
+    if (new Date(qrToken.expires_at) <= new Date()) {
+      return res.status(410).json({ success: false, error: 'This QR code has expired.' });
+    }
+
+    // Verify the requested record is part of this share
+    if (!qrToken.record_ids.includes(recordId)) {
+      return res.status(403).json({ success: false, error: 'This record is not part of the shared set.' });
+    }
+
+    // Fetch the record to get its storage path
+    const { data: record, error: recErr } = await supabaseAdmin
+      .from('medical_records')
+      .select('id, document_name, file_path, original_file_type')
+      .eq('id', recordId)
+      .single();
+
+    if (recErr || !record) {
+      return res.status(404).json({ success: false, error: 'Record not found.' });
+    }
+
+    if (!record.file_path) {
+      return res.status(404).json({ success: false, error: 'No file associated with this record.' });
+    }
+
+    // Generate a 5-minute signed URL using the service-role client
+    // The file stays private in storage; only this URL is shared
+    const { data: signed, error: signErr } = await supabaseAdmin.storage
+      .from('medical-documents')
+      .createSignedUrl(record.file_path, 300, {
+        download: isDownload ? (record.document_name || true) : false,
+      });
+
+    if (signErr || !signed?.signedUrl) {
+      console.error('[QR] signed URL error:', signErr?.message);
+      return res.status(500).json({ success: false, error: 'Could not generate file access URL.' });
+    }
+
+    // Log the access
+    await supabaseAdmin.from('access_logs').insert({
+      patient_id:  qrToken.patient_id,
+      qr_token_id: qrToken.id,
+      record_id:   recordId,
+      action:      isDownload ? 'download' : 'view',
+      ip_address:  req.ip || null,
+    });
+
+    return res.json({
+      success:   true,
+      signedUrl: signed.signedUrl,
+      fileName:  record.document_name,
+      mimeType:  record.original_file_type,
     });
 
   } catch (e) {
