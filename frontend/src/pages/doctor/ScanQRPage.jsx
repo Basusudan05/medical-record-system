@@ -4,7 +4,9 @@ import AppLayout from '../../components/layout/AppLayout';
 import DocTypeBadge from '../../components/common/DocTypeBadge';
 import './ScanQRPage.css';
 
-const API_BASE = '/api';
+const API_BASE = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL}/api`
+  : '/api';
 
 function formatDate(iso) {
   if (!iso) return '—';

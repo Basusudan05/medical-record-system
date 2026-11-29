@@ -1,6 +1,8 @@
 import { supabase } from '../lib/supabase';
 
-const API_BASE = '/api';
+const API_BASE = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL}/api`
+  : '/api';
 
 async function getAuthToken() {
   const { data: { session } } = await supabase.auth.getSession();

@@ -8,7 +8,9 @@ import { supabase } from '../lib/supabase';
  * In production the same relative path works because the frontend and
  * backend are served from the same domain, or a reverse proxy is in place.
  */
-const API_BASE = '/api';
+const API_BASE = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL}/api`
+  : '/api';
 
 async function getAuthToken() {
   const { data: { session } } = await supabase.auth.getSession();
