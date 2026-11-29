@@ -124,7 +124,7 @@ export default function QrScanLanding() {
     }
 
     try {
-      const url  = `${API_BASE}/qr/file/${token}/${recordId}${download ? '?download=true' : ''}`;
+      const url  = `${API_BASE}/qr-file/${token}/${recordId}${download ? '?download=true' : ''}`;
       const res  = await fetch(url);
       const data = await res.json();
 

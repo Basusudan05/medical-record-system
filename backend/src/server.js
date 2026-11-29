@@ -10,6 +10,7 @@ import authRouter    from './routes/auth.js';
 import recordsRouter from './routes/records.js';
 import aiRouter      from './routes/ai.js';
 import qrRouter      from './routes/qr.js';
+import qrFileRouter  from './routes/qrFile.js';
 import ocrRouter     from './routes/ocr.js';
 
 const app = express();
@@ -54,6 +55,7 @@ app.use('/api/auth',    authRouter);
 app.use('/api/records', recordsRouter);
 app.use('/api/ai',      aiRouter);
 app.use('/api/qr',      qrRouter);
+app.use('/api/qr-file', qrFileRouter);
 app.use('/api/ocr',     ocrRouter);
 
 // ── 404 & Error handlers ──────────────────────────────────────────────
