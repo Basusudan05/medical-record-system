@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { supabaseAdmin } from '../config/supabaseAdmin.js';
-import { analyzeWithGroq, GROQ_MODEL, chatWithGroq } from '../services/groqService.js';
+import { analyzeWithGroq, GROQ_MODEL, chatWithGroq, explainPrescriptionWithGroq } from '../services/groqService.js';
 
 const router = Router();
 
@@ -323,6 +323,96 @@ router.post('/chat', async (req, res, next) => {
       success: true,
       reply:   groqResult.reply,
       model:   GROQ_MODEL,
+    });
+
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * POST /api/ai/explain-prescription/:recordId
+ *
+ * Task 7E — AI Medicine Explainer.
+ *
+ * Reads the processed OCR text of a prescription record owned by the
+ * authenticated patient and returns plain-language medicine explanations.
+ *
+ * Flow:
+ *   1. Verify record ownership and document_type = 'prescription'
+ *   2. Load processed_text (or fall back to extracted_text) from extracted_data
+ *   3. Call explainPrescriptionWithGroq
+ *   4. Return structured medicine list
+ *
+ * Never re-runs OCR. Never modifies any stored data.
+ */
+router.post('/explain-prescription/:recordId', async (req, res, next) => {
+  const { recordId } = req.params;
+  const userId       = req.user.id;
+
+  try {
+    // ── 1. Verify record ownership ─────────────────────────────
+    const { data: record, error: recErr } = await supabaseAdmin
+      .from('medical_records')
+      .select('id, patient_id, document_name, document_type, processing_status')
+      .eq('id', recordId)
+      .single();
+
+    if (recErr || !record) {
+      return res.status(404).json({ success: false, error: 'Record not found.' });
+    }
+    if (record.patient_id !== userId) {
+      return res.status(403).json({ success: false, error: 'Access denied.' });
+    }
+    if (record.document_type !== 'prescription') {
+      return res.status(400).json({
+        success: false,
+        error:   'This feature is only available for prescription documents.',
+      });
+    }
+    if (record.processing_status !== 'completed') {
+      return res.status(400).json({
+        success: false,
+        error:   'OCR has not been run on this document yet. Please extract text first.',
+      });
+    }
+
+    // ── 2. Load OCR text ───────────────────────────────────────
+    const { data: ext, error: extErr } = await supabaseAdmin
+      .from('extracted_data')
+      .select('processed_text, extracted_text')
+      .eq('record_id', recordId)
+      .maybeSingle();
+
+    if (extErr) {
+      console.error('[AI 7E] extracted_data fetch error:', extErr.message);
+      return res.status(500).json({ success: false, error: 'Could not load OCR data.' });
+    }
+
+    const prescriptionText = ext?.processed_text || ext?.extracted_text;
+
+    if (!prescriptionText || prescriptionText.trim().length < 15) {
+      return res.status(400).json({
+        success: false,
+        error:   'No readable text found for this prescription. Run OCR extraction first.',
+      });
+    }
+
+    // ── 3. Call Groq ───────────────────────────────────────────
+    const result = await explainPrescriptionWithGroq(prescriptionText);
+
+    if (!result.success) {
+      return res.status(502).json({ success: false, error: result.error });
+    }
+
+    return res.json({
+      success:          true,
+      recordId,
+      documentName:     record.document_name,
+      medicines:        result.medicines,
+      unreadable_lines: result.unreadable_lines,
+      parse_warnings:   result.parse_warnings,
+      model:            result.model,
     });
 
   } catch (e) {

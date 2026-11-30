@@ -323,3 +323,161 @@ export async function chatWithGroq(messages, context) {
     return { success: false, error: `Groq error: ${msg.slice(0, 120)}` };
   }
 }
+
+// ── Task 7E — AI Medicine Explainer ──────────────────────────────────────
+
+/**
+ * explainPrescriptionWithGroq
+ *
+ * Reads OCR/processed text from a prescription and returns structured
+ * medicine explanations for each identifiable medicine.
+ *
+ * Rules enforced in the prompt:
+ *   • Only extract medicines that are legibly present in the OCR text.
+ *   • Never guess an unclear name — flag it as unidentified instead.
+ *   • Never alter or invent dosage, strength or frequency.
+ *   • Never recommend changing, stopping or starting any medicine.
+ *   • Explanations are informational only; always advise consulting the doctor.
+ *   • Reference established medicine databases (DailyMed, WHO) for factual info.
+ *
+ * @param {string} prescriptionText — processed OCR text of the prescription
+ * @returns {{ success, medicines?, model?, error? }}
+ */
+export async function explainPrescriptionWithGroq(prescriptionText) {
+  if (!config.groqApiKey) {
+    return { success: false, error: 'Groq API key is not configured.' };
+  }
+
+  if (!prescriptionText || prescriptionText.trim().length < 15) {
+    return { success: false, error: 'Prescription text is too short to analyse.' };
+  }
+
+  const prompt = `You are a medicine information assistant helping a patient understand their prescription.
+
+PRESCRIPTION OCR TEXT:
+---
+${prescriptionText.trim()}
+---
+
+YOUR TASK:
+Identify every medicine mentioned in the prescription text above and return a structured explanation for each one.
+
+STRICT RULES — read carefully before responding:
+1. Only include medicines that are CLEARLY and LEGIBLY present in the OCR text.
+2. If a name looks garbled, partially obscured or ambiguous, set "identified": false and leave all explanation fields null. Do NOT guess.
+3. Copy the medicine name, strength and instructions EXACTLY as they appear in the text — NEVER change them.
+4. For identified medicines, provide factual information from established references such as DailyMed or WHO formularies.
+5. NEVER recommend changing, stopping or starting any medicine.
+6. NEVER diagnose a condition.
+7. NEVER state what condition the patient has based on their medicines.
+8. Keep explanations plain and understandable for a non-medical patient.
+9. If the prescription contains no legible medicine names, return an empty medicines array.
+
+Respond with ONLY a valid JSON object. No markdown, no code fences, no explanation.
+
+Required JSON structure:
+{
+  "medicines": [
+    {
+      "name": "exact name as printed",
+      "strength": "exact strength as printed or null",
+      "instructions": "exact dosage/frequency instructions as printed or null",
+      "identified": true,
+      "common_uses": "brief plain-language description of what this medicine is typically used for",
+      "how_it_works": "simple explanation of the medicine's mechanism",
+      "common_side_effects": ["list", "of", "common", "side effects"],
+      "precautions": "key precautions or warnings a patient should know",
+      "needs_verification": false
+    }
+  ],
+  "unreadable_lines": [],
+  "parse_warnings": []
+}
+
+For medicines where "identified" is false, use this shape instead:
+{
+  "name": "garbled or unreadable text",
+  "strength": null,
+  "instructions": null,
+  "identified": false,
+  "common_uses": null,
+  "how_it_works": null,
+  "common_side_effects": [],
+  "precautions": null,
+  "needs_verification": true
+}
+
+Important: unreadable_lines should contain any prescription line you could not parse at all.
+parse_warnings should contain brief notes about anything unusual in the OCR text.`;
+
+  const groq = new Groq({ apiKey: config.groqApiKey });
+
+  try {
+    const controller = new AbortController();
+    const timeoutId  = setTimeout(() => controller.abort(), 40_000);
+
+    const completion = await groq.chat.completions.create(
+      {
+        model:       GROQ_MODEL,
+        messages:    [{ role: 'user', content: prompt }],
+        temperature: 0.1,     // low — factual, no creativity
+        max_tokens:  3000,
+      },
+      { signal: controller.signal }
+    );
+
+    clearTimeout(timeoutId);
+
+    const rawText = completion.choices?.[0]?.message?.content;
+    if (!rawText) {
+      return { success: false, error: 'Groq returned an empty response.' };
+    }
+
+    const parsed = extractJson(rawText);
+    if (!parsed || !Array.isArray(parsed.medicines)) {
+      console.error('[Groq 7E] JSON parse failed. Raw:', rawText.slice(0, 300));
+      return {
+        success:     false,
+        error:       'AI response could not be parsed.',
+        rawResponse: rawText.slice(0, 400),
+      };
+    }
+
+    // Coerce each medicine entry
+    const medicines = parsed.medicines.map(m => ({
+      name:                 String(m.name || '').trim(),
+      strength:             m.strength             || null,
+      instructions:         m.instructions         || null,
+      identified:           m.identified !== false,  // default true
+      common_uses:          m.common_uses           || null,
+      how_it_works:         m.how_it_works          || null,
+      common_side_effects:  Array.isArray(m.common_side_effects) ? m.common_side_effects : [],
+      precautions:          m.precautions           || null,
+      needs_verification:   Boolean(m.needs_verification),
+    })).filter(m => m.name);
+
+    console.log(`[Groq 7E] Prescription explained. Medicines: ${medicines.length}, Unidentified: ${medicines.filter(m => !m.identified).length}`);
+
+    return {
+      success:          true,
+      medicines,
+      unreadable_lines: Array.isArray(parsed.unreadable_lines) ? parsed.unreadable_lines : [],
+      parse_warnings:   Array.isArray(parsed.parse_warnings)   ? parsed.parse_warnings   : [],
+      model:            GROQ_MODEL,
+    };
+
+  } catch (err) {
+    const msg = err.message || String(err);
+    if (err.name === 'AbortError' || msg.includes('aborted')) {
+      return { success: false, error: 'Request timed out after 40 seconds. Please try again.' };
+    }
+    if (err.status === 429 || msg.toLowerCase().includes('rate limit')) {
+      return { success: false, error: 'Rate limit reached. Please wait a moment and try again.' };
+    }
+    if (err.status === 401 || err.status === 403) {
+      return { success: false, error: 'Groq API key is invalid or unauthorised.' };
+    }
+    console.error('[Groq 7E] error:', msg.slice(0, 200));
+    return { success: false, error: `Groq error: ${msg.slice(0, 150)}` };
+  }
+}
