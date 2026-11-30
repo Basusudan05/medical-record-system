@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { supabaseAdmin } from '../config/supabaseAdmin.js';
-import { analyzeWithGroq, GROQ_MODEL } from '../services/groqService.js';
+import { analyzeWithGroq, GROQ_MODEL, chatWithGroq } from '../services/groqService.js';
 
 const router = Router();
 
@@ -196,6 +196,133 @@ router.get('/result/:recordId', async (req, res, next) => {
       structuredData,
       hasAnalysis:      Boolean(structuredData),
       processingStatus: record.processing_status,
+    });
+
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * POST /api/ai/chat
+ *
+ * Task 7D — AI Medical Assistant (conversational).
+ *
+ * Body:
+ *   message    {string}  — the user's latest question (required)
+ *   history    {Array}   — [{role, content}] prior turns, newest last (optional, max 10)
+ *   recordId   {string}  — UUID of a specific record to use as context (optional)
+ *
+ * Flow:
+ *   1. Validate inputs
+ *   2. If recordId provided, verify ownership and load extracted_data
+ *   3. If no recordId, load a brief summary of all patient records as general context
+ *   4. Build context string and call chatWithGroq
+ *   5. Return { success, reply, model }
+ *
+ * Chat history is NOT persisted — the client maintains the conversation array
+ * and sends it on each request. No existing DB table stores chat turns.
+ */
+router.post('/chat', async (req, res, next) => {
+  const userId = req.user.id;
+  const { message, history = [], recordId } = req.body;
+
+  try {
+    // ── 1. Validate ────────────────────────────────────────────
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ success: false, error: 'message is required.' });
+    }
+    if (message.trim().length > 1000) {
+      return res.status(400).json({ success: false, error: 'Message too long (max 1000 chars).' });
+    }
+    if (!Array.isArray(history)) {
+      return res.status(400).json({ success: false, error: 'history must be an array.' });
+    }
+
+    // Limit history to the last 10 turns to control token usage
+    const trimmedHistory = history
+      .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+      .slice(-10)
+      .map(m => ({ role: m.role, content: m.content.slice(0, 500) }));
+
+    // Add the current message as the latest user turn
+    const messages = [...trimmedHistory, { role: 'user', content: message.trim() }];
+
+    // ── 2. Build context ───────────────────────────────────────
+    let context = '';
+
+    if (recordId) {
+      // Load a specific record — verify ownership first
+      const { data: record, error: recErr } = await supabaseAdmin
+        .from('medical_records')
+        .select('id, patient_id, document_name, document_type')
+        .eq('id', recordId)
+        .single();
+
+      if (recErr || !record) {
+        return res.status(404).json({ success: false, error: 'Report not found.' });
+      }
+      if (record.patient_id !== userId) {
+        return res.status(403).json({ success: false, error: 'Access denied.' });
+      }
+
+      // Load the extracted/analysed data for this record
+      const { data: ext } = await supabaseAdmin
+        .from('extracted_data')
+        .select('processed_text, ai_summary, structured_data')
+        .eq('record_id', recordId)
+        .maybeSingle();
+
+      const aiData = ext?.structured_data?.ai;
+
+      context = `The patient is asking about their medical report: "${record.document_name}" (${record.document_type}).`;
+
+      if (aiData?.summary) {
+        context += `\n\nAI SUMMARY OF THIS REPORT:\n${aiData.summary}`;
+      }
+
+      if (aiData?.test_results?.length > 0) {
+        const rows = aiData.test_results.map(r => {
+          const flag  = r.reported_flag ? ` [${r.reported_flag}]` : '';
+          const range = r.reference_range ? ` (Ref: ${r.reference_range})` : '';
+          return `• ${r.test_name}: ${r.value} ${r.unit || ''}${range}${flag}`;
+        }).join('\n');
+        context += `\n\nEXTRACTED TEST RESULTS:\n${rows}`;
+      } else if (ext?.processed_text) {
+        // Fall back to raw OCR text (truncated) if no structured data yet
+        context += `\n\nOCR TEXT (first 1500 chars):\n${ext.processed_text.slice(0, 1500)}`;
+      }
+
+    } else {
+      // No specific record — give the assistant a brief overview of all the patient's reports
+      const { data: records } = await supabaseAdmin
+        .from('medical_records')
+        .select('id, document_name, document_type, created_at')
+        .eq('patient_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+      if (records && records.length > 0) {
+        const list = records.map(r =>
+          `• ${r.document_name} (${r.document_type}, uploaded ${r.created_at?.slice(0, 10)})`
+        ).join('\n');
+        context = `The patient has the following uploaded medical reports:\n${list}\n\nIf they ask about a specific report's values, let them know they can select that report to get a more detailed answer.`;
+      } else {
+        context = 'The patient has not uploaded any medical reports yet. Answer general medical questions helpfully and encourage them to upload a report for specific analysis.';
+      }
+    }
+
+    // ── 3. Call Groq ───────────────────────────────────────────
+    const groqResult = await chatWithGroq(messages, context);
+
+    if (!groqResult.success) {
+      return res.status(502).json({ success: false, error: groqResult.error });
+    }
+
+    return res.json({
+      success: true,
+      reply:   groqResult.reply,
+      model:   GROQ_MODEL,
     });
 
   } catch (e) {

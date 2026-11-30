@@ -242,3 +242,84 @@ export async function analyzeWithGroq(processedText, documentType) {
 
 // Keep the old export name so nothing else breaks if it's imported anywhere
 export { analyzeWithGroq as generateSummaryWithGroq };
+
+// ── Task 7D — AI Medical Assistant ───────────────────────────────────────
+
+const CHAT_SYSTEM_PROMPT = `You are MediVault AI, a helpful medical report assistant.
+You help patients understand their own uploaded medical reports in simple language.
+
+STRICT RULES — follow these at all times:
+1. NEVER diagnose a disease or medical condition.
+2. NEVER prescribe, recommend, or suggest any medication or dosage change.
+3. NEVER invent test values, reference ranges, or medical facts not present in the provided report data.
+4. If a question is about something not in the provided reports, say so clearly.
+5. For any concerning finding, always encourage the patient to consult their doctor.
+6. Keep responses concise, friendly, and free of unnecessary medical jargon.
+7. You may explain what a medical term or test measures in everyday language.
+8. This is for informational purposes only — always remind users when relevant.`;
+
+/**
+ * chatWithGroq
+ *
+ * Sends a conversation to Groq with the patient's report data as context.
+ *
+ * @param {Array}  messages  — [{role:'user'|'assistant', content:string}]
+ * @param {string} context   — pre-built system context string (report data)
+ * @returns {{ success, reply?, error? }}
+ */
+export async function chatWithGroq(messages, context) {
+  if (!config.groqApiKey) {
+    return { success: false, error: 'Groq API key is not configured.' };
+  }
+
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return { success: false, error: 'No messages provided.' };
+  }
+
+  const systemContent = context
+    ? `${CHAT_SYSTEM_PROMPT}\n\n${context}`
+    : CHAT_SYSTEM_PROMPT;
+
+  const groq = new Groq({ apiKey: config.groqApiKey });
+
+  try {
+    const controller = new AbortController();
+    const timeoutId  = setTimeout(() => controller.abort(), 30_000);
+
+    const completion = await groq.chat.completions.create(
+      {
+        model:       GROQ_MODEL,
+        messages:    [
+          { role: 'system', content: systemContent },
+          ...messages,
+        ],
+        temperature: 0.4,
+        max_tokens:  800,
+      },
+      { signal: controller.signal }
+    );
+
+    clearTimeout(timeoutId);
+
+    const reply = completion.choices?.[0]?.message?.content?.trim();
+    if (!reply) {
+      return { success: false, error: 'Groq returned an empty reply.' };
+    }
+
+    return { success: true, reply };
+
+  } catch (err) {
+    const msg = err.message || String(err);
+    if (err.name === 'AbortError' || msg.includes('aborted')) {
+      return { success: false, error: 'Request timed out. Please try again.' };
+    }
+    if (err.status === 429 || msg.toLowerCase().includes('rate limit')) {
+      return { success: false, error: 'Rate limit reached. Please wait a moment.' };
+    }
+    if (err.status === 401 || err.status === 403) {
+      return { success: false, error: 'Groq API key is invalid.' };
+    }
+    console.error('[Groq chat] error:', msg.slice(0, 200));
+    return { success: false, error: `Groq error: ${msg.slice(0, 120)}` };
+  }
+}
