@@ -64,3 +64,35 @@ export async function getAiResult(recordId) {
     return { success: false, error: 'Could not fetch AI analysis.' };
   }
 }
+
+/**
+ * chatWithAI — POST /api/ai/chat
+ *
+ * Sends a message + history + optional recordId to the AI Medical Assistant.
+ * Returns { success, reply, model, error }
+ */
+export async function chatWithAI({ message, history = [], recordId = null }) {
+  const token = await getAuthToken();
+  if (!token) return { success: false, error: 'Not authenticated.' };
+
+  try {
+    const body = { message, history };
+    if (recordId) body.recordId = recordId;
+
+    const res = await fetch(`${API_BASE}/ai/chat`, {
+      method:  'POST',
+      headers: {
+        'Content-Type':  'application/json',
+        'Authorization': token,
+      },
+      body: JSON.stringify(body),
+    });
+
+    const data = await res.json();
+    if (!res.ok) return { success: false, error: data.error || `Server error (${res.status}).` };
+    return data;
+
+  } catch {
+    return { success: false, error: 'Cannot reach the backend server. Please try again.' };
+  }
+}
