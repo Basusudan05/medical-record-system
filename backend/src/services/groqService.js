@@ -22,6 +22,54 @@ import { config } from '../config/env.js';
 export const GROQ_MODEL = 'openai/gpt-oss-20b';
 const TIMEOUT_MS        = 40_000;   // single call does extraction + summary
 
+// ── JSON Schema for response_format (strict mode) ─────────────────────────
+//
+// openai/gpt-oss-20b on Groq supports strict: true with constrained decoding.
+// Requirements for strict mode:
+//   • All properties must be in `required`
+//   • `additionalProperties: false` on every object (root + nested)
+//   • Nullable fields use { "type": ["string", "null"] } union
+//   • Every array must have an `items` definition
+//
+// This schema matches exactly what validateAndCoerce expects to receive.
+
+const ANALYSIS_SCHEMA = {
+  type: 'object',
+  properties: {
+    report_type:        { type: 'string' },
+    patient_name:       { type: ['string', 'null'] },
+    report_date:        { type: ['string', 'null'] },
+    lab_name:           { type: ['string', 'null'] },
+    summary:            { type: ['string', 'null'] },
+    test_results: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          test_name:          { type: 'string' },
+          value:              { type: 'string' },
+          unit:               { type: ['string', 'null'] },
+          reference_range:    { type: ['string', 'null'] },
+          reported_flag:      { type: ['string', 'null'] },
+          needs_verification: { type: 'boolean' },
+        },
+        required: [
+          'test_name', 'value', 'unit',
+          'reference_range', 'reported_flag', 'needs_verification',
+        ],
+        additionalProperties: false,
+      },
+    },
+    needs_verification: { type: 'boolean' },
+    parse_warnings:     { type: 'array', items: { type: 'string' } },
+  },
+  required: [
+    'report_type', 'patient_name', 'report_date', 'lab_name',
+    'summary', 'test_results', 'needs_verification', 'parse_warnings',
+  ],
+  additionalProperties: false,
+};
+
 // ── Prompt ────────────────────────────────────────────────────────────────
 
 function buildPrompt(processedText, documentType) {
@@ -79,51 +127,133 @@ S2. Base everything ONLY on the provided OCR text. Never invent observations.
 S3. Never recommend medication, dosage changes, or treatment.
 S4. Never state a diagnosis.
 S5. Use plain, calm language. Keep total summary under 450 words.
+S6. The summary value must be a single string. Use \\n to separate sections within the string.
 
 ═══════════════════════════════════════════════
 RESPONSE FORMAT
 ═══════════════════════════════════════════════
-Respond with ONLY a valid JSON object. No markdown, no code fences, no explanation.
+Your response must be a JSON object matching this schema:
 
-{
-  "report_type": "string",
-  "patient_name": null,
-  "report_date": null,
-  "lab_name": null,
-  "summary": "string — the 4-section plain-language summary",
-  "test_results": [
-    {
-      "test_name": "string",
-      "value": "string",
-      "unit": "string or null",
-      "reference_range": "string or null",
-      "reported_flag": "string or null",
-      "needs_verification": false
-    }
-  ],
-  "needs_verification": false,
-  "parse_warnings": []
-}`;
+- report_type: string — one of: CBC, Lipid Profile, Thyroid, LFT, KFT, Blood Test, Urinalysis, Radiology, Other, Unknown
+- patient_name: string or null
+- report_date: string or null
+- lab_name: string or null
+- summary: string (the 4-section plain-language summary) or null
+- test_results: array of objects, each with:
+    test_name: string
+    value: string
+    unit: string or null
+    reference_range: string or null
+    reported_flag: string or null
+    needs_verification: boolean
+- needs_verification: boolean
+- parse_warnings: array of strings`;
 }
 
-// ── JSON helpers ──────────────────────────────────────────────────────────
+// ── JSON extraction ────────────────────────────────────────────────────────
+//
+// Returns: { parsed: object|null, truncated: boolean, parseError: string|null }
+//
+// Strategy:
+//   1. Strip any markdown fences (```json ... ``` or ``` ... ```)
+//   2. Attempt JSON.parse on the full stripped string
+//   3. Fall back to a balanced-brace scanner that finds the first complete
+//      { ... } block while correctly skipping characters inside strings.
+//      This handles prose before/after the JSON without the greedy-regex
+//      problem (which extends past the actual JSON boundary when the
+//      surrounding text also contains { } characters).
+//   4. If the scanner reaches end-of-input with depth > 0, the response
+//      was truncated — set truncated: true so the caller can report this
+//      specifically rather than as a generic parse failure.
 
-function extractJson(raw) {
-  if (!raw || typeof raw !== 'string') return null;
+export function extractJson(raw) {
+  if (!raw || typeof raw !== 'string') {
+    return { parsed: null, truncated: false, parseError: 'empty input' };
+  }
+
+  // Step 1: strip markdown fences
+  // Handles both ```json ... ``` and ``` ... ``` wrapping the whole response.
   const stripped = raw
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```\s*$/, '')
     .trim();
+
+  // Step 2: direct parse — the happy path (what strict response_format gives us)
   try {
-    return JSON.parse(stripped);
+    const parsed = JSON.parse(stripped);
+    return { parsed, truncated: false, parseError: null };
   } catch {
-    const match = stripped.match(/\{[\s\S]*\}/);
-    if (match) {
-      try { return JSON.parse(match[0]); } catch { return null; }
-    }
-    return null;
+    // Fall through to scanner
   }
+
+  // Step 3: balanced-brace scanner
+  // Finds the first '{' and walks to its matching '}', correctly handling
+  // string literals (including escaped quotes) so that { and } inside
+  // string values do not affect the depth counter.
+  let start = -1;
+  let depth = 0;
+  let inString = false;
+  let i = 0;
+
+  while (i < stripped.length) {
+    const ch = stripped[i];
+
+    if (inString) {
+      if (ch === '\\') {
+        i += 2;    // skip the escaped character
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+      }
+      i++;
+      continue;
+    }
+
+    // Not inside a string
+    if (ch === '"') {
+      inString = true;
+      i++;
+      continue;
+    }
+
+    if (ch === '{') {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start !== -1) {
+          // Found the complete outermost object
+          const candidate = stripped.slice(start, i + 1);
+          try {
+            const parsed = JSON.parse(candidate);
+            return { parsed, truncated: false, parseError: null };
+          } catch (e) {
+            // The braces balanced but the content is still invalid JSON
+            // (e.g. trailing comma, unquoted key). Do not truncated=true.
+            return { parsed: null, truncated: false, parseError: e.message };
+          }
+        }
+      }
+    }
+
+    i++;
+  }
+
+  // Scanner exhausted the string
+  if (depth > 0 && start !== -1) {
+    // We found an opening '{' but never reached its matching '}'
+    return { parsed: null, truncated: true, parseError: 'unclosed JSON object' };
+  }
+
+  // No '{' found at all
+  return { parsed: null, truncated: false, parseError: 'no JSON object found in response' };
 }
+
+// ── Schema validation helper ───────────────────────────────────────────────
+// Coerces the parsed object to the expected shape rather than hard-rejecting
+// on minor type mismatches. Returns null only if obj is not an object at all.
 
 function validateAndCoerce(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -156,6 +286,9 @@ function validateAndCoerce(obj) {
  * analyzeWithGroq
  *
  * Single Groq call: extracts test results AND generates plain-language summary.
+ * Uses response_format with strict: true so the model is constrained to output
+ * valid JSON that matches ANALYSIS_SCHEMA — eliminating markdown fences,
+ * unescaped characters in the summary string, and prose wrapping.
  *
  * @param {string} processedText  — cleaned OCR text from Task 7A
  * @param {string} documentType   — medical_records.document_type
@@ -188,22 +321,68 @@ export async function analyzeWithGroq(processedText, documentType) {
         model:       GROQ_MODEL,
         messages:    [{ role: 'user', content: prompt }],
         temperature: 0.1,     // low — factual extraction
-        max_tokens:  2500,    // enough for full extraction JSON + 450-word summary
+        max_tokens:  4000,    // raised from 2500: covers 25-test extraction + 450-word summary comfortably
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name:   'medical_report_analysis',
+            strict: true,
+            schema: ANALYSIS_SCHEMA,
+          },
+        },
       },
       { signal: controller.signal }
     );
 
     clearTimeout(timeoutId);
 
-    const rawText = completion.choices?.[0]?.message?.content;
+    const choice      = completion.choices?.[0];
+    const rawText     = choice?.message?.content;
+    const finishReason = choice?.finish_reason ?? 'unknown';
 
     if (!rawText) {
+      console.error('[Groq] Empty response. finish_reason:', finishReason);
       return { success: false, error: 'Groq returned an empty response.' };
     }
 
-    const parsed = extractJson(rawText);
+    // Detect API-level truncation before attempting to parse
+    if (finishReason === 'length') {
+      console.error(
+        '[Groq] Response cut off by token limit.',
+        `finish_reason=${finishReason}`,
+        `chars=${rawText.length}`,
+        `starts_with_brace=${rawText.trimStart().startsWith('{')}`,
+      );
+      return {
+        success: false,
+        error:   'The AI response was cut off because the report is too large. Try a document with fewer test results.',
+      };
+    }
+
+    const { parsed, truncated, parseError } = extractJson(rawText);
+
+    if (truncated) {
+      console.error(
+        '[Groq] Truncated JSON detected by scanner.',
+        `finish_reason=${finishReason}`,
+        `chars=${rawText.length}`,
+        `preview=${rawText.trimStart().slice(0, 80)}`,
+      );
+      return {
+        success: false,
+        error:   'The AI response appears to be cut off. Please try again.',
+      };
+    }
+
     if (!parsed) {
-      console.error('[Groq] JSON parse failed. Raw (first 400 chars):', rawText.slice(0, 400));
+      console.error(
+        '[Groq] JSON parse failed.',
+        `finish_reason=${finishReason}`,
+        `chars=${rawText.length}`,
+        `starts_with_brace=${rawText.trimStart().startsWith('{')}`,
+        `parseError=${parseError}`,
+        `preview=${rawText.trimStart().slice(0, 80)}`,
+      );
       return {
         success:     false,
         error:       'AI response could not be parsed. The report format may not be supported.',
@@ -216,7 +395,13 @@ export async function analyzeWithGroq(processedText, documentType) {
       return { success: false, error: 'AI returned an unexpected response structure.' };
     }
 
-    console.log(`[Groq] Analysis complete. Type: ${data.report_type}, Tests: ${data.test_results.length}, Summary: ${data.summary ? 'yes' : 'no'}`);
+    console.log(
+      `[Groq] Analysis complete.`,
+      `finish_reason=${finishReason}`,
+      `type=${data.report_type}`,
+      `tests=${data.test_results.length}`,
+      `summary=${data.summary ? 'yes' : 'no'}`,
+    );
     return { success: true, data, model: GROQ_MODEL };
 
   } catch (err) {
@@ -433,7 +618,7 @@ parse_warnings should contain brief notes about anything unusual in the OCR text
       return { success: false, error: 'Groq returned an empty response.' };
     }
 
-    const parsed = extractJson(rawText);
+    const { parsed } = extractJson(rawText);
     if (!parsed || !Array.isArray(parsed.medicines)) {
       console.error('[Groq 7E] JSON parse failed. Raw:', rawText.slice(0, 300));
       return {
